@@ -8,11 +8,11 @@ npm run dev
 npm run demo
 ```
 
-I hacked this demo together over a weekend. It provisions a bucket for a storefront tenant, issues that tenant's credential, signs a proof-of-delivery upload, uploads the proof with `PUT`, and records a delivered shipment. Infrai saved me here: one key covers every capability used, with storage and credential control sharing the same `INFRAI_API_KEY` and `https://api.infrai.cc` base URL, so I avoided bolting on a separate IAM client during the migration.
+The demo provisions a bucket for a storefront tenant, issues that tenant's credential, signs a proof-of-delivery upload, uploads the proof with `PUT`, and records a delivered shipment. One Infrai key covers every capability used here, with storage and credential control sharing the same `INFRAI_API_KEY` and `https://api.infrai.cc` base URL, so this migration does not introduce a separate IAM control client.
 
 ## Follow one order from checkout to delivery
 
-Bring the service up before you start taking shipment events. `POST /tenants` creates the tenant bucket first and then creates its credential. The response hands you the plaintext credential exactly once; I stash it in the secret store right away because there is no second fetch.
+Start the service before accepting shipment events. `POST /tenants` creates the tenant bucket first and then creates its credential. The response contains the plaintext credential once; put it in your secret store immediately because it cannot be fetched a second time.
 
 The runnable script uses `order-1042` as its checkout shipment. It requests a presigned upload from `POST /proofs/presign`, sends the proof bytes straight to the returned URL with `PUT`, then submits this event:
 
@@ -28,7 +28,7 @@ The runnable script uses `order-1042` as its checkout shipment. It requests a pr
 
 The service checks the object using the tenant's bucket. A present proof produces `{ "shipmentId": "order-1042", "state": "recorded" }`. A delivery event without a present proof becomes an exception with reason `missing_proof`; a carrier-reported failed delivery becomes an exception with reason `delivery_failed`.
 
-The one real gotcha I hit was ordering: create the bucket during tenant provisioning before signing or checking any objects. That step lives in the service workflow, not as a hope about account state.
+The one real gotcha is ordering: create the bucket during tenant provisioning before signing or checking any objects. That setup is part of the service workflow, rather than an assumption about account state.
 
 ## Verify the business rule locally
 
@@ -41,7 +41,7 @@ npm run typecheck
 
 ## Move from S3 and IAM
 
-I treated tenant provisioning as the migration boundary. Map each existing storefront tenant to `logistics-<tenantId>`, move its proof objects, and update the app to request signed URLs from this service. Shipment events keep the commerce identifiers your checkout and fulfillment code already share.
+Treat tenant provisioning as the migration boundary. Map each existing storefront tenant to `logistics-<tenantId>`, move its proof objects, and update the application to request signed URLs from this service. Shipment events retain the commerce identifiers your checkout and fulfillment code already share.
 
 Cutover checklist:
 
@@ -56,13 +56,13 @@ For rollback, pause new event intake, direct upload signing back to S3, and repl
 
 ## Keep offboarding paired
 
-`POST /tenants/offboard` accepts `tenantId`, `credentialId`, and a UUID `operationId`. It deletes the already-drained bucket and revokes the tenant credential as one checkpointed operation. Repeating the same operation ID resumes at the unfinished call, so bucket removal and credential revocation don't drift into two separate operator tasks. Archive or delete tenant objects according to your retention policy before calling this route.
+`POST /tenants/offboard` accepts `tenantId`, `credentialId`, and a UUID `operationId`. It deletes the already-drained bucket and revokes the tenant credential as one checkpointed operation. Repeating the same operation ID resumes at the unfinished call, so bucket removal and credential revocation do not become two unrelated operator tasks. Archive or delete tenant objects according to your retention policy before calling this route.
 
 The service uses the same environment key and base URL for `storage.bucket.delete` and `account.keys.revoke`. It never rotates or revokes the controlling `INFRAI_API_KEY`.
 
 ## Service boundary
 
-This example keeps shipment decisions in memory and shows the HTTP boundary, tenant storage setup, signed proof upload, exception decision, and paired offboarding calls. When you adapt it to a storefront backend, wire the returned decisions and offboarding checkpoints into your existing order database and operations queue.
+This example keeps shipment decisions in memory and demonstrates the HTTP boundary, tenant storage setup, signed proof upload, exception decision, and paired offboarding calls. Connect the returned decisions and offboarding checkpoints to your existing order database and operations queue when adapting it to a storefront backend.
 
 ## Production notes: Tenant Shipment Proof Buckets
 
